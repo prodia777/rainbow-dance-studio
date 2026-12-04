@@ -463,7 +463,61 @@
     return new Uint8Array(buf);
   }
 
-  var API = { analyze: analyze, choreograph: choreograph, toBin: toBin, crc32: crc32, SR: SR, CAP: CAP, VERSION: VERSION };
+  // ---------- メドレー（数曲をつないだファイル）への対応 ----------
+  // 曲と曲の間の無音（0.3秒以上）を見つけて、1曲ずつ別々に振付を作ってからつなぐ。
+  // 曲ごとにテンポが違っても、それぞれの拍に合わせて動かせる。無音が無ければ今までどおり1曲として扱う。
+  function findParts(y) {
+    var W = Math.round(SR * F), n = Math.floor(y.length / W), sil = new Uint8Array(n), i, j;
+    for (i = 0; i < n; i++) {
+      var s = 0; for (j = i * W; j < (i + 1) * W; j++) s += y[j] * y[j];
+      sil[i] = 10 * Math.log10(s / W + 1e-12) < -60 ? 1 : 0;
+    }
+    var gaps = [];
+    for (i = 0; i < n;) {
+      if (!sil[i]) { i++; continue; }
+      j = i; while (j < n && sil[j]) j++;
+      if ((j - i) * F >= 0.3 && i > 0 && j < n) gaps.push([i, j]);
+      i = j;
+    }
+    var parts = [], a0 = 0;
+    gaps.forEach(function (g) { parts.push([a0, g[0]]); a0 = g[1]; });
+    parts.push([a0, n]);
+    // 短すぎる区切り（曲の中の短い休み）は前とまとめる
+    var out = [];
+    parts.forEach(function (p) {
+      if (out.length && ((p[1] - p[0]) * F < 12 || (out[out.length - 1][1] - out[out.length - 1][0]) * F < 12)) out[out.length - 1][1] = p[1];
+      else out.push(p.slice());
+    });
+    return out.map(function (p) { return [p[0] * W, Math.min(y.length, p[1] * W)]; });
+  }
+
+  async function choreographAll(y, onStep) {
+    var parts = findParts(y);
+    if (parts.length < 2) { var a1 = await analyze(y, onStep); return { a: a1, r: choreograph(a1) }; }
+    var step = onStep || function () { };
+    var N = Math.trunc(y.length / SR / F) + 1, cmd = new Int8Array(N), all = { ph: [], eights: [], flips: [], scenes: [], ncut: 0, tempos: [] };
+    for (var k = 0; k < parts.length; k++) {
+      var s0 = parts[k][0], s1 = parts[k][1], off = s0 / SR;
+      var a = await analyze(y.subarray(s0, s1), function (kk, p) { step(kk, (k + (kk === 'beat' ? 1 : p)) / parts.length); });
+      var r = choreograph(a), o = Math.round(off / F), len = Math.trunc((s1 - s0) / SR / F);
+      for (var i = 0; i < Math.min(len, r.cmd.length) && o + i < N; i++) cmd[o + i] = r.cmd[i];
+      all.ncut += r.ncut; all.tempos.push(r.tempo);
+      r.eights.forEach(function (x) { all.eights.push(x + off); });
+      r.flips.forEach(function (x) { all.flips.push(x + off); });
+      r.scenes.forEach(function (sc) { all.scenes.push({ a: sc.a + off, b: sc.b + off, kind: sc.kind, weak: sc.weak, big: sc.big }); });
+      r.plan.ph.forEach(function (p) { all.ph.push({ a: p.a + off, b: p.b + off, weak: p.weak, big: p.big }); });
+    }
+    all.flips.sort(function (p, q) { return p - q; });
+    var tempo = mean(all.tempos);
+    return {
+      a: { dur: y.length / SR },
+      r: { cmd: cmd, ncut: all.ncut, eights: all.eights, flips: all.flips, scenes: all.scenes, tempo: tempo, slow: false,
+           plan: { ph: all.ph }, medley: parts.length,
+           info: 'メドレー ' + parts.length + '曲（曲ごとに振付）：' + all.tempos.map(function (t) { return Math.round(t); }).join('・') + ' BPM' }
+    };
+  }
+
+  var API = { analyze: analyze, choreograph: choreograph, choreographAll: choreographAll, findParts: findParts, toBin: toBin, crc32: crc32, SR: SR, CAP: CAP, VERSION: VERSION };
   root.RSChoreo = API;
   if (typeof module !== 'undefined' && module.exports) module.exports = API;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -287,12 +287,14 @@
       os.buffer = buf; os.connect(oc.destination); os.start();
       var mono = (await oc.startRendering()).getChannelData(0);
       if (cancelled) return;
-      a = await A.analyze(mono, function (k, p) { setStep(k, p); });
+      // 曲の間に無音がある「メドレー」は、曲ごとに振付を作ってつなぐ（choreo.js の choreographAll）
+      var all = await A.choreographAll(mono, function (k, p) { setStep(k, p); });
+      a = all.a;
       if (cancelled) return;
       setStep('level', 1, Math.round(a.dur * FPS).toLocaleString() + 'コマ');
       setStep('motion', 0);
       await new Promise(function (r0) { setTimeout(r0, 30); });
-      r = decorate(A.choreograph(a));
+      r = decorate(all.r);
     } catch (e) { $('an-err').textContent = 'この曲を解析できませんでした（' + ((e && e.message) || 'エラー') + '）。別の曲を選んでください。'; $('an-err').hidden = false; return; }
     if (cancelled) return;
     setStep('beat', 1, Math.round(r.tempo) + ' BPM');
