@@ -117,7 +117,11 @@
       }
       if (p === port) lost();
     }
-    if (nav.serial.addEventListener) nav.serial.addEventListener('disconnect', function (ev) { if (port && ev.target === port) lost(); });
+    if (nav.serial.addEventListener) {
+      nav.serial.addEventListener('disconnect', function (ev) { if (port && (ev.target === port || ev.port === port)) lost(); });
+      // USBの基板がつなぎ直された（再起動・抜き差し）：アプリに知らせて自動でつなぎ直す
+      nav.serial.addEventListener('connect', function () { L.emit('usbconnect', {}); });
+    }
     var P = {
       kind: 'usb',
       initialize: function () { return Promise.resolve(); },
@@ -138,7 +142,19 @@
       startNotifications: function () { return Promise.resolve(); },
       getMtu: function () { return Promise.resolve({ value: 515 }); },
       requestConnectionPriority: function () { return Promise.resolve(); },
-      write: async function (o) { if (!writer) throw new Error('基板につながっていません'); await writer.write(fromHex(o.value)); },
+      write: async function (o) {
+        if (!writer) throw new Error('基板につながっていません');
+        try { await writer.write(fromHex(o.value)); }
+        catch (e) {
+          // 「The device has been lost」など：USBの基板が消えた（基板の再起動・ケーブル・電源の低下など）。
+          // 古いポートに送り続けないよう、すぐ「切れた」ことにする（アプリが自動でつなぎ直す）
+          if (e && (e.name === 'NetworkError' || /lost|disconnected|closed/i.test(e.message || ''))) {
+            var p = port; lost();
+            try { if (p) p.close().catch(function () { }); } catch (e2) { }
+          }
+          throw e;
+        }
+      },
       writeWithoutResponse: function (o) { return P.write(o); },
       disconnect: async function () {
         var p = port; if (!p) return;

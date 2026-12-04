@@ -682,8 +682,25 @@
   };
   Board.onLost = function () {
     if (play.on) { bdLog('再生中に' + Board.linkName() + 'が切れました。音楽も止めます', true); stopPlay(false); }
-    setTimeout(function () { if (Board.state === 'off') Board.connect(false, Board.mode, true); }, 1500);   // 基板が再起動した時など、1回だけつなぎ直す
+    // 基板が再起動した時など、自動でつなぎ直す（USBは基板が戻るまで2秒ごとに最大30秒）
+    var mode = Board.mode, tries = mode === 'usb' && IS_PC ? 15 : 1;
+    (function again(k) {
+      setTimeout(function () {
+        if (Board.state !== 'off') return;
+        Board.connect(false, mode, true).then(function (ok) {
+          if (ok) bdLog('自動でつなぎ直しました');
+          else if (k + 1 < tries) again(k + 1);
+          else bdLog('自動でつなぎ直せませんでした。「' + (mode === 'usb' ? 'USBでつなぐ' : '基板につなぐ') + '」を押してください', true);
+        });
+      }, k ? 2000 : 1500);
+    })(0);
   };
+  // USBの基板が抜き差し・再起動でPCに戻ってきた時も、切れていれば自動でつなぎ直す
+  if (IS_PC && window.RSWebSerial) {
+    RSWebSerial.addListener('usbconnect', function () {
+      setTimeout(function () { if (Board.state === 'off' && Board.lastMode() === 'usb') Board.connect(false, 'usb', true); }, 800);
+    });
+  }
   $('bd-btn').addEventListener('click', function () {
     if (Board.state === 'on') { stopPlay(false); Board.disconnect(); return; }
     if (!Board.available()) { $('bd-txt').textContent = NO_BOARD_MSG; return; }
