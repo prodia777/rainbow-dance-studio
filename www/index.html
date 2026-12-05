@@ -225,7 +225,7 @@ input[type=range]{width:100%;accent-color:var(--amber);height:28px;margin:0}
   <div style="display:flex;flex-direction:column;gap:8px">
     <div class="eyebrow">RAINBOW STICK</div>
     <h1>Rainbow Dance Studio</h1>
-    <p class="muted" id="app-ver" style="margin:0">バージョン 0.4.2</p>
+    <p class="muted" id="app-ver" style="margin:0">バージョン 0.5.0</p>
     <p class="lead">曲を選ぶと、リズムと曲調に合わせて回る振付を自動で作り、Rainbow Stickを音楽に合わせて動かします。</p>
   </div>
   <div class="card" style="gap:16px">
@@ -366,6 +366,18 @@ input[type=range]{width:100%;accent-color:var(--amber);height:28px;margin:0}
       <button type="button" id="t-right" disabled>右に回す</button>
       <button type="button" id="t-left" disabled>左に回す</button>
     </div>
+  </div>
+
+  <div class="card" id="grp-card" style="padding:14px;gap:10px">
+    <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px"><span style="font-size:14px;font-weight:700">複数台で一斉に動かす</span><span class="muted" style="font-size:12px" id="grp-sum"></span></div>
+    <div class="muted" style="font-size:12px;line-height:1.6" id="grp-msg"></div>
+    <div class="bd-log" id="grp-list" style="max-height:none"></div>
+    <div class="seg" role="group" aria-label="グループの操作" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr))">
+      <button type="button" id="grp-join" disabled>この基板を登録</button>
+      <button type="button" id="grp-save" disabled>今の曲をこの基板に保存</button>
+    </div>
+    <label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;line-height:1.5"><input type="checkbox" id="grp-bcast" style="margin-top:3px"> 再生する時、登録したほかの基板にも一斉に合図を送る（つないでいる基板が「親機」になります）</label>
+    <button type="button" id="grp-leave" class="seg" style="justify-content:center;color:var(--soft);font:inherit;font-size:12px;min-height:34px;cursor:pointer" disabled>この基板をグループから外す</button>
   </div>
 
   <div id="meter-play"></div>

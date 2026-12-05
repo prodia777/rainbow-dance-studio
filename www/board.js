@@ -103,6 +103,14 @@
       if (!line) throw new Error('基板から返事がありません。基板プログラムが v0.9 以降か確かめてください');
       var p = line.split(' ');
       this.version = p[1] || ''; this.reason = p[2] || '';
+      // v2.0 以降："READY v2.0 原因 P2 ID=xxxxxx G=xxxxxxxx N=番号"
+      this.proto = 1; this.devId = ''; this.group = ''; this.boardNo = 0;
+      for (var q = 3; q < p.length; q++) {
+        if (/^P\d+$/.test(p[q])) this.proto = +p[q].slice(1);
+        else if (p[q].indexOf('ID=') === 0) this.devId = p[q].slice(3);
+        else if (p[q].indexOf('G=') === 0) this.group = p[q].slice(2) === '-' ? '' : p[q].slice(2);
+        else if (p[q].indexOf('N=') === 0) this.boardNo = +p[q].slice(2) || 0;
+      }
       this._log('接続 ' + this.version + '（前回の起動の原因：' + this.reasonText() + '）');
     },
 
@@ -225,7 +233,60 @@
       await this._send([89]);
     },
 
-    stop: function () { if (this.state === 'on') return this._send([83]).catch(function () { }); return Promise.resolve(); }
+    stop: function () { if (this.state === 'on') return this._send([83]).catch(function () { }); return Promise.resolve(); },
+
+    // ================= v2.0：複数台（グループ）の命令 =================
+    multi: function () { return this.state === 'on' && this.proto >= 2; },
+    _need2: function () { if (!this.multi()) throw new Error('この基板のプログラムは複数台に対応していません（v2.0 以降が必要）'); },
+    _cmd: async function (bytes, prefix, ms) {
+      this._lines = this._lines.filter(function (x) { return x.indexOf(prefix) !== 0 && x !== 'NG'; });
+      await this._send(bytes);
+      var self = this, t0 = performance.now();
+      return new Promise(function (ok, ng) {
+        (function f() {
+          for (var i = 0; i < self._lines.length; i++) {
+            var x = self._lines[i];
+            if (x.indexOf(prefix) === 0) { self._lines.splice(i, 1); ok(x); return; }
+            if (x === 'NG') { self._lines.splice(i, 1); ng(new Error('基板が受け付けませんでした')); return; }
+          }
+          if (performance.now() - t0 > (ms || 3000)) { ng(new Error('基板の応答がありません')); return; }
+          setTimeout(f, 5);
+        })();
+      });
+    },
+    // グループに登録：idHex 8文字、keyHex 32文字、no 1〜255
+    setGroup: async function (idHex, keyHex, no) {
+      this._need2();
+      var b = [71], i;
+      for (i = 0; i < 8; i += 2) b.push(parseInt(idHex.substr(i, 2), 16));
+      for (i = 0; i < 32; i += 2) b.push(parseInt(keyHex.substr(i, 2), 16));
+      b.push(no & 255);
+      var line = await this._cmd(b, 'GROUP');
+      this.group = idHex; this.boardNo = no;
+      return line;
+    },
+    leaveGroup: async function () { this._need2(); await this._cmd([103], 'GROUP'); this.group = ''; this.boardNo = 0; },
+    // 作業用の振付（load で送ったもの）を場所 slot に保存
+    saveSlot: async function (slot) { this._need2(); return this._cmd([75, slot], 'SAVED', 5000); },
+    deleteSlot: async function (slot) { this._need2(); return this._cmd([107, slot], 'DELETED'); },
+    // 保存してある振付の一覧 → { 場所: {n, sum} }
+    listSlots: async function () {
+      this._need2();
+      var line = await this._cmd([73], 'SLOTS', 5000), o = {};
+      line.split(' ').slice(1).forEach(function (t) { var a = t.split(':'); o[+a[0]] = { n: +a[1], sum: +a[2] }; });
+      return o;
+    },
+    // 親機として：自分も startPerf に frame から動き、グループ全体へ「場所 slot の振付を同じ時刻に」の合図を流す
+    broadcastAt: async function (startPerf, frame, slot) {
+      this._need2();
+      var at = Math.round(startPerf + this.clockOffset) >>> 0, f = frame >>> 0;
+      this._lines = this._lines.filter(function (x) { return x.indexOf('ARM') !== 0 && x.indexOf('BCAST') !== 0; });
+      await this._send([66, at & 255, (at >>> 8) & 255, (at >>> 16) & 255, at >>> 24, f & 255, (f >>> 8) & 255, (f >>> 16) & 255, f >>> 24, slot & 255]);
+      await this.waitLine('ARM', 1500);
+      await this.waitLine('BCAST', 1500);
+    },
+    // 親機として：自分も止め、グループ全体へ止める合図を流す
+    stopAllBoards: function () { if (this.state === 'on' && this.proto >= 2) return this._send([88]).catch(function () { }); return this.stop(); }
   };
 
   root.RSBoard = B;

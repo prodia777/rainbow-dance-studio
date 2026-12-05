@@ -307,7 +307,7 @@
     store('rs.recent.v1', rec.slice(0, 5)); renderRecent();
     await new Promise(function (r2) { setTimeout(r2, 500); });
     if (cancelled) return;
-    renderResult(); show('result');
+    renderResult(); show('result'); gRender();
     if (Board.state === 'on') ensureLoaded().catch(function (e) { bdLog(e.message, true); });
   }
 
@@ -365,7 +365,7 @@
     res.key = 'sync-test|' + res.sum;
     song = { name: 'ずれの確認（1秒ごとのクリック音）', buf: buf, ch: channelDb(buf), secs: 0 };
     playOff = 0; paused = false;
-    renderResult(); show('result');
+    renderResult(); show('result'); gRender();
     if (Board.state === 'on') ensureLoaded().catch(function (e) { bdLog(e.message, true); });
   }
   $('btn-sync-test').addEventListener('click', openSyncTest);
@@ -450,7 +450,7 @@
     res.key = 'metro|' + MT.bpm + '|' + MT.beats + '|' + MT.power + '|' + MT.rise + '|' + MT.fall + '|' + res.sum;
     song = { name: 'メトロノーム ' + MT.bpm + '拍/分' + (MT.beats > 1 ? '・' + MT.beats + '拍子' : ''), buf: buf, ch: channelDb(buf), secs: 0 };
     playOff = 0; paused = false; mtErr = [];
-    renderResult(); show('result'); sizeTimeline(); drawTimelineBase(); mtShow();
+    renderResult(); show('result'); sizeTimeline(); drawTimelineBase(); mtShow(); gRender();
     if (Board.state === 'on') ensureLoaded().catch(function (e) { bdLog(e.message, true); });
   }
   function mtShow() {
@@ -669,11 +669,12 @@
       b.textContent = st === 'on' ? '接続を切る' : 'Bluetoothでつなぐ';
     } else b.textContent = st === 'on' ? '接続を切る' : '基板につなぐ';
     $('t-right').disabled = $('t-left').disabled = st !== 'on';
+    if (typeof gRender === 'function') gRender();
   }
   Board.onState = function (st, msg) {
     bdState(st, msg);
     if (st === 'off' && msg && !/切りました|やめました/.test(msg)) bdFailed = true;
-    if (st === 'on') { bdFailed = false; if (res) ensureLoaded().catch(function (e) { bdLog(e.message, true); }); }
+    if (st === 'on') { bdFailed = false; (res ? ensureLoaded() : Promise.resolve()).catch(function (e) { bdLog(e.message, true); }).then(gRefresh); }
   };
   Board.onLog = function (m) { bdLog(m); };
   Board.onLine = function (x) {
@@ -739,6 +740,116 @@
   $('t-right').addEventListener('click', function () { testRun(1); });
   $('t-left').addEventListener('click', function () { testRun(-1); });
 
+  // ================= 複数台（グループ）：基板プログラム v2.0 以降 =================
+  // グループの情報はこの端末に保存する：番号・鍵・登録した基板・曲ごとの保存場所（0〜15）
+  var GKEY = 'rs.group.v1';
+  function gLoad() { try { return JSON.parse(localStorage.getItem(GKEY)) || null; } catch (e) { return null; } }
+  function gSave(g) { try { localStorage.setItem(GKEY, JSON.stringify(g)); } catch (e) { } }
+  function rndHex(n) { var a = new Uint8Array(n); crypto.getRandomValues(a); return Array.prototype.map.call(a, function (x) { return (x < 16 ? '0' : '') + x.toString(16); }).join(''); }
+  function gEnsure() {
+    var g = gLoad();
+    if (!g) { g = { id: rndHex(4), key: rndHex(16), next: 1, boards: {}, songs: {} }; gSave(g); }
+    return g;
+  }
+  function gIn(g) { return !!(g && Board.multi() && Board.group && Board.group === g.id); }
+  // 曲の保存場所を決める（同じ曲はいつも同じ場所。16曲を超えたら一番長く使っていない場所を使い回す）
+  function gSlotFor(g, key, name) {
+    var s = g.songs[key];
+    if (s) { s.used = Date.now(); return s.slot; }
+    var used = {}; Object.keys(g.songs).forEach(function (k) { used[g.songs[k].slot] = k; });
+    var slot = -1;
+    for (var i = 0; i < 16; i++) if (used[i] === undefined) { slot = i; break; }
+    if (slot < 0) {
+      var old = Object.keys(g.songs).sort(function (a, b) { return g.songs[a].used - g.songs[b].used; })[0];
+      slot = g.songs[old].slot; delete g.songs[old];
+    }
+    g.songs[key] = { slot: slot, name: name, used: Date.now() };
+    return slot;
+  }
+  function gSongSlot(g) { return g && res && g.songs[res.key] ? g.songs[res.key].slot : -1; }
+  function gHas(b, slot) { return !!(b && b.slots && res && b.slots[slot] === res.sum); }
+  function gRender() {
+    var g = gLoad(), list = $('grp-list'), ids = g ? Object.keys(g.boards) : [];
+    var slot = gSongSlot(g), inG = gIn(g);
+    $('grp-sum').textContent = ids.length ? ids.length + '台を登録' : '';
+    var msg;
+    if (Board.state !== 'on') msg = '基板につなぐと、グループに登録したり、曲を保存したりできます。複数台で動かす時は、全部の基板に同じ曲を保存してから、1台（親機）につないで再生します。';
+    else if (!Board.multi()) msg = 'この基板のプログラム（' + (Board.version || '不明') + '）は複数台に対応していません。基板プログラム v2.0 を書き込むと使えます。';
+    else if (Board.group && (!g || Board.group !== g.id)) msg = 'この基板は別のグループに登録されています。「この基板を登録」を押すと、この端末のグループに入れ直します。';
+    else if (!inG) msg = 'この基板（ID ' + Board.devId + '）はまだ登録されていません。';
+    else msg = 'つないでいる基板：' + Board.boardNo + '号機（ID ' + Board.devId + '）' + (slot >= 0 && gHas(g.boards[Board.devId], slot) ? '・今の曲は保存済み' : '');
+    $('grp-msg').textContent = msg;
+    list.innerHTML = '';
+    if (!ids.length) { var e = document.createElement('span'); e.className = 'muted'; e.textContent = 'まだ登録した基板はありません'; list.appendChild(e); }
+    ids.sort(function (a, b) { return g.boards[a].no - g.boards[b].no; }).forEach(function (id) {
+      var b = g.boards[id], d = document.createElement('div');
+      var here = Board.state === 'on' && Board.devId === id;
+      d.textContent = b.no + '号機　ID ' + id + '　' + (b.ver || '') + '　' + (!res ? '' : slot < 0 ? '今の曲：未保存' : gHas(b, slot) ? '今の曲：保存済み' : '今の曲：未保存') + (here ? '　← つないでいる基板' : '');
+      if (res && !gHas(b, slot)) d.className = 'bd-err';
+      list.appendChild(d);
+    });
+    $('grp-join').disabled = !(Board.multi() && !inG);
+    $('grp-save').disabled = !(inG && res);
+    $('grp-leave').disabled = !inG;
+    $('grp-bcast').disabled = !inG;
+    $('grp-bcast').checked = !!(g && g.bcast) && inG;
+  }
+  // つないだ基板の保存状況を読み直す
+  async function gRefresh() {
+    var g = gLoad();
+    if (!gIn(g)) { gRender(); return; }
+    try {
+      var sl = await Board.listSlots(), b = g.boards[Board.devId] || { no: Board.boardNo };
+      b.no = Board.boardNo; b.ver = Board.version; b.slots = {};
+      Object.keys(sl).forEach(function (k) { b.slots[k] = sl[k].sum; });
+      g.boards[Board.devId] = b; gSave(g);
+    } catch (e) { bdLog(e.message, true); }
+    gRender();
+  }
+  $('grp-join').addEventListener('click', async function () {
+    var g = gEnsure(), id = Board.devId, b = g.boards[id];
+    var no = b ? b.no : g.next++;
+    try {
+      await Board.setGroup(g.id, g.key, no);
+      g.boards[id] = { no: no, ver: Board.version, slots: {} }; gSave(g);
+      bdLog('この基板を ' + no + '号機としてグループに登録しました（ID ' + id + '）');
+      await gRefresh();
+    } catch (e) { bdLog(e.message, true); gRender(); }
+  });
+  $('grp-save').addEventListener('click', async function () {
+    var g = gLoad(); if (!gIn(g) || !res) return;
+    var slot = gSlotFor(g, res.key, song ? song.name : ''); gSave(g);
+    $('grp-save').disabled = true;
+    try {
+      await ensureLoaded();
+      var line = await Board.saveSlot(slot), p = line.split(' ');
+      if (+p[3] !== res.sum) throw new Error('保存した振付の確認が合いません（' + line + '）');
+      var b = g.boards[Board.devId]; b.slots = b.slots || {}; b.slots[slot] = res.sum; gSave(g);
+      bdLog('今の曲を ' + Board.boardNo + '号機に保存しました（場所 ' + slot + '）');
+    } catch (e) { bdLog(e.message, true); }
+    gRender();
+  });
+  $('grp-leave').addEventListener('click', async function () {
+    var g = gLoad(); if (!gIn(g)) return;
+    try {
+      var id = Board.devId; await Board.leaveGroup();
+      delete g.boards[id]; gSave(g);
+      bdLog('この基板をグループから外しました（ID ' + id + '）');
+    } catch (e) { bdLog(e.message, true); }
+    gRender();
+  });
+  $('grp-bcast').addEventListener('change', function () { var g = gEnsure(); g.bcast = this.checked; gSave(g); gRender(); });
+  // 再生の時に一斉の合図を使うか。使う時は、保存場所を返す（使わない時は -1）
+  function gBroadcastSlot() {
+    var g = gLoad();
+    if (!g || !g.bcast || !gIn(g)) return -1;
+    var slot = gSongSlot(g);
+    if (slot < 0) { bdLog('今の曲はまだどの基板にも保存されていないので、この基板だけで動かします', true); return -1; }
+    var miss = Object.keys(g.boards).filter(function (id) { return !gHas(g.boards[id], slot); }).map(function (id) { return g.boards[id].no + '号機'; });
+    if (miss.length) bdLog('今の曲が保存されていない基板は動きません：' + miss.join('・'), true);
+    return slot;
+  }
+
   // ================= 再生とスタート =================
   var play = { on: false }, playOff = 0, wake = null, paused = false, starting = false;
   // 音の時計（ctx.currentTime）は飛び飛びに進むので、何度か読んで一番ずれの小さい対応を使う
@@ -769,7 +880,7 @@
       var when = ac.currentTime + wait, off = playOff;
       src.start(when, off);
       var autoLat = (ac.outputLatency || ac.baseLatency || 0) * 1000, heard = when * 1000 + map + autoLat, motor = heard - lead;
-      play = { on: true, src: src, when: when, off: off, heard: heard, boardStart: motor, autoLat: autoLat, useBoard: useBoard };
+      play = { on: true, src: src, when: when, off: off, heard: heard, boardStart: motor, autoLat: autoLat, useBoard: useBoard, bcast: false };
       src.onended = function () {
         if (play.src === src && play.on && audioPos() >= song.buf.duration - 0.3) {
           play.on = false; playOff = 0; paused = false; setPlayIcon(false); $('chip-dir').textContent = '終了';
@@ -780,7 +891,9 @@
       $('sy-lat').textContent = Math.round(autoLat) + ' ms';
       setPlayIcon(true);
       try { if (navigator.wakeLock) navigator.wakeLock.request('screen').then(function (w) { wake = w; }).catch(function () { }); } catch (e) { }
-      if (useBoard) { await Board.startAt(motor, Math.round(off * FPS)); bdLog('開始：モーターの先行 ' + lead + ' ms／端末の報告する遅れ ' + Math.round(autoLat) + ' ms／往復 ' + Math.round(Board.rtt) + ' ms'); }
+      var bslot = useBoard ? gBroadcastSlot() : -1;
+      if (useBoard && bslot >= 0) { play.bcast = true; await Board.broadcastAt(motor, Math.round(off * FPS), bslot); bdLog('一斉スタートの合図を流しています（場所 ' + bslot + '）'); }
+      if (useBoard && bslot < 0) { await Board.startAt(motor, Math.round(off * FPS)); bdLog('開始：モーターの先行 ' + lead + ' ms／端末の報告する遅れ ' + Math.round(autoLat) + ' ms／往復 ' + Math.round(Board.rtt) + ' ms'); }
     } catch (e) {
       bdLog((e && e.message) || '基板を動かせませんでした', true);
       toast((e && e.message) || '基板を動かせませんでした');
@@ -805,8 +918,9 @@
   function stopPlay(reset) {
     if (play.on) { playOff = Math.max(0, Math.min(song ? song.buf.duration : 0, audioPos())); try { play.src.stop(); } catch (e) { } paused = true; }
     if (reset) { playOff = 0; paused = false; }
+    var wasB = play.bcast;
     play.on = false; setPlayIcon(false);
-    Board.stop();
+    if (wasB) Board.stopAllBoards(); else Board.stop();
     if (wake) { try { wake.release(); } catch (e) { } wake = null; }
   }
   // いま聞こえている音の位置（端末が報告する「出力中の時刻」から求める）
