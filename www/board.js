@@ -104,14 +104,16 @@
       var p = line.split(' ');
       this.version = p[1] || ''; this.reason = p[2] || '';
       // v2.0 以降："READY v2.0 原因 P2 ID=xxxxxx G=xxxxxxxx N=番号"
-      this.proto = 1; this.devId = ''; this.group = ''; this.boardNo = 0;
+      this.proto = 1; this.devId = ''; this.group = ''; this.boardNo = 0; this.limit = 100;
       for (var q = 3; q < p.length; q++) {
         if (/^P\d+$/.test(p[q])) this.proto = +p[q].slice(1);
         else if (p[q].indexOf('ID=') === 0) this.devId = p[q].slice(3);
         else if (p[q].indexOf('G=') === 0) this.group = p[q].slice(2) === '-' ? '' : p[q].slice(2);
         else if (p[q].indexOf('N=') === 0) this.boardNo = +p[q].slice(2) || 0;
+        else if (p[q].indexOf('LIM=') === 0) this.limit = +p[q].slice(4) || 100;
       }
       this._log('接続 ' + this.version + '（前回の起動の原因：' + this.reasonText() + '）');
+      if (this.limit && this.limit < 100) this._log('前回は電圧が下がって再起動したため、出力の上限を ' + this.limit + '% に下げて動かします（USB電源やケーブルを確かめてください）', true);
     },
 
     reasonText: function () {
