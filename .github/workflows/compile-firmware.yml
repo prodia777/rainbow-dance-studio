@@ -7,6 +7,8 @@ on:
 jobs:
   compile:
     runs-on: ubuntu-latest
+    # 4.x は参考（今のプログラムは 3.x 用）。失敗しても全体は失敗にしない
+    continue-on-error: ${{ matrix.core == '4' }}
     strategy:
       fail-fast: false
       matrix:
