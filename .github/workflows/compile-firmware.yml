@@ -12,10 +12,11 @@ jobs:
       matrix:
         include:
           # 製品版基板 RS-MB v1.1（ESP32-C3）用 v2.3
-          - { sketch: RS_Board_v23, fqbn: 'esp32:esp32:esp32c3:PartitionScheme=min_spiffs,CDCOnBoot=cdc', core: '' }
-          - { sketch: RS_Board_v23, fqbn: 'esp32:esp32:esp32c3:PartitionScheme=min_spiffs,CDCOnBoot=cdc', core: '@2.0.17' }
+          # プログラムは ESP32 の部品 3.x 用（ledcAttach など）。4.0 は Bluetooth の部品が変わったので比べるために試す
+          - { sketch: RS_Board_v23, fqbn: 'esp32:esp32:esp32c3:PartitionScheme=min_spiffs,CDCOnBoot=cdc', core: '3' }
+          - { sketch: RS_Board_v23, fqbn: 'esp32:esp32:esp32c3:PartitionScheme=min_spiffs,CDCOnBoot=cdc', core: '4' }
           # 今の試作基板（ESP32）用 v2.1：比べるための基準
-          - { sketch: RS_Board_v21, fqbn: 'esp32:esp32:esp32:PartitionScheme=min_spiffs', core: '' }
+          - { sketch: RS_Board_v21, fqbn: 'esp32:esp32:esp32:PartitionScheme=min_spiffs', core: '3' }
     name: ${{ matrix.sketch }} ${{ matrix.fqbn }} core${{ matrix.core }}
     steps:
       - uses: actions/checkout@v4
@@ -25,7 +26,9 @@ jobs:
           arduino-cli config init
           arduino-cli config add board_manager.additional_urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
           arduino-cli core update-index
-          arduino-cli core install "esp32:esp32${{ matrix.core }}"
+          VER=$(arduino-cli core search esp32:esp32 --all | grep -oE '\b${{ matrix.core }}\.[0-9]+\.[0-9]+\b' | sort -V | tail -1)
+          echo "使う版: $VER"
+          arduino-cli core install "esp32:esp32@$VER"
           arduino-cli core list
       - name: コンパイル
         run: arduino-cli compile --fqbn "${{ matrix.fqbn }}" --warnings default "firmware/${{ matrix.sketch }}"
