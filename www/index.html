@@ -253,7 +253,7 @@ input[type=range]{width:100%;accent-color:var(--amber);height:28px;margin:0}
     <div class="recent" id="recent"></div>
     <p class="muted">もう一度再生するときは、同じMP3を選び直してください。</p>
   </div>
-  <p class="muted" style="border-top:1px solid var(--line);padding-top:14px">iPhoneでは「ファイル」アプリに保存したMP3を選べます。</p>
+  <p class="muted" id="note-ios" style="border-top:1px solid var(--line);padding-top:14px">iPhoneでは「ファイル」アプリに保存したMP3を選べます。</p>
 </section>
 
 <!-- 2 解析中 -->
@@ -328,21 +328,6 @@ input[type=range]{width:100%;accent-color:var(--amber);height:28px;margin:0}
       <p class="muted" style="font-size:12px;margin:0">実物を動画で撮り、画面のスティックと同じ速さで上がり・落ちるように合わせます。落ちきる瞬間がクリック音に合うように、電気を切る時刻をアプリが自動で計算し直します。音と動き全体のずれは、下の「モーターを音より先に動かす」で合わせます。</p>
     </details>
   </div>
-  <div class="card" style="gap:12px">
-    <div style="display:flex;flex-direction:column;gap:8px">
-      <span style="font-size:14px;font-weight:700">音を出す先</span>
-      <div class="seg" role="group" aria-label="音を出す先" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr))">
-        <button type="button" data-out="phone" aria-pressed="true">スマホのスピーカー</button>
-        <button type="button" data-out="bt" aria-pressed="false">Bluetoothスピーカー</button>
-      </div>
-    </div>
-    <div class="ctl">
-      <div class="ctl-h"><label for="lead">モーターを音より先に動かす</label><span class="v" id="lead-v">150 ms</span></div>
-      <input id="lead" type="range" min="-800" max="800" step="10" value="150">
-      <div class="ends"><span>動きが早いとき</span><span>動きが遅れるとき</span></div>
-      <p class="muted" style="font-size:12px;margin:0">再生中に動かすと、指を離した時にすぐ反映されます。値は音を出す先ごとに覚えます。</p>
-    </div>
-  </div>
 
   <div class="stage-card">
     <canvas class="stick" id="stick" width="264" height="368" role="img" aria-label="仮想Rainbow Stick：動きデータどおりに回転します"></canvas>
@@ -360,6 +345,38 @@ input[type=range]{width:100%;accent-color:var(--amber);height:28px;margin:0}
     </div>
   </div>
 
+
+
+
+
+
+  <div class="card" data-pc="r" style="padding:14px 14px 12px;gap:8px">
+    <div style="display:flex;justify-content:space-between;align-items:baseline"><span style="font-size:14px;font-weight:700">振付のタイムライン</span><span class="muted" style="font-size:12px" id="tl-info"></span></div>
+    <canvas class="tl" id="tl" height="240" aria-label="出力と向きのタイムライン。タップした位置から再生します"></canvas>
+    <div class="legend">
+      <span><i style="background:var(--right)"></i>右回転</span><span><i style="background:var(--left)"></i>左回転</span>
+      <span><i style="background:#F2F0EA;width:2px"></i>曲調の変わり目（逆回転）</span><span><i style="background:#FFB020;width:2px"></i>8の字</span><span><i style="background:#A78BFA;height:4px"></i>ゆっくり逆回転の場面</span>
+    </div>
+  </div>
+
+  <div class="stats" id="stats" data-pc="r"></div>
+
+  <div class="card" style="gap:12px">
+    <div style="display:flex;flex-direction:column;gap:8px">
+      <span style="font-size:14px;font-weight:700">音を出す先</span>
+      <div class="seg" role="group" aria-label="音を出す先" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr))">
+        <button type="button" data-out="phone" aria-pressed="true">スマホのスピーカー</button>
+        <button type="button" data-out="bt" aria-pressed="false">Bluetooth<span style="white-space:nowrap">スピーカー</span></button>
+      </div>
+    </div>
+    <div class="ctl">
+      <div class="ctl-h"><label for="lead">モーターを音より先に動かす</label><span class="v" id="lead-v">150 ms</span></div>
+      <input id="lead" type="range" min="-800" max="800" step="10" value="150">
+      <div class="ends"><span>動きが早いとき</span><span>動きが遅れるとき</span></div>
+      <p class="muted" style="font-size:12px;margin:0">再生中に動かすと、指を離した時にすぐ反映されます。値は音を出す先ごとに覚えます。</p>
+    </div>
+  </div>
+
   <div style="display:flex;flex-direction:column;gap:8px">
     <span class="muted">基板を試す（音なし・28%で2秒）</span>
     <div class="seg" role="group" aria-label="基板を試す" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr))">
@@ -367,6 +384,8 @@ input[type=range]{width:100%;accent-color:var(--amber);height:28px;margin:0}
       <button type="button" id="t-left" disabled>左に回す</button>
     </div>
   </div>
+
+  <div id="meter-play"></div>
 
   <div class="card" id="grp-card" style="padding:14px;gap:10px">
     <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px"><span style="font-size:14px;font-weight:700">複数台で一斉に動かす</span><span class="muted" style="font-size:12px" id="grp-sum"></span></div>
@@ -376,24 +395,11 @@ input[type=range]{width:100%;accent-color:var(--amber);height:28px;margin:0}
       <button type="button" id="grp-join" disabled>この基板を登録</button>
       <button type="button" id="grp-save" disabled>今の曲をこの基板に保存</button>
     </div>
-    <label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;line-height:1.5"><input type="checkbox" id="grp-bcast" style="margin-top:3px"> 再生する時、登録したほかの基板にも一斉に合図を送る（つないでいる基板が「親機」になります）</label>
+    <label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;line-height:1.5"><input type="checkbox" id="grp-bcast" style="margin-top:1px;width:22px;height:22px;flex:none"> 再生する時、登録したほかの基板にも一斉に合図を送る（つないでいる基板が「親機」になります）</label>
     <button type="button" id="grp-leave" class="seg" style="justify-content:center;color:var(--soft);font:inherit;font-size:12px;min-height:34px;cursor:pointer" disabled>この基板をグループから外す</button>
   </div>
 
-  <div id="meter-play"></div>
-
-  <div class="card" style="padding:14px 14px 12px;gap:8px">
-    <div style="display:flex;justify-content:space-between;align-items:baseline"><span style="font-size:14px;font-weight:700">振付のタイムライン</span><span class="muted" style="font-size:12px" id="tl-info"></span></div>
-    <canvas class="tl" id="tl" height="240" aria-label="出力と向きのタイムライン。タップした位置から再生します"></canvas>
-    <div class="legend">
-      <span><i style="background:var(--right)"></i>右回転</span><span><i style="background:var(--left)"></i>左回転</span>
-      <span><i style="background:#F2F0EA;width:2px"></i>曲調の変わり目（逆回転）</span><span><i style="background:#FFB020;width:2px"></i>8の字</span><span><i style="background:#A78BFA;height:4px"></i>ゆっくり逆回転の場面</span>
-    </div>
-  </div>
-
-  <div class="stats" id="stats"></div>
-
-  <div class="sync" id="sync" aria-live="off">
+  <div class="sync" id="sync" data-pc="r" aria-live="off">
     <span>スタートの予約</span><b id="sy-sig">—</b>
     <span>基板との時計合わせ（往復）</span><b id="sy-clock">—</b>
     <span>スピーカーの遅れ（端末の報告）</span><b id="sy-lat">—</b>
@@ -402,13 +408,13 @@ input[type=range]{width:100%;accent-color:var(--amber);height:28px;margin:0}
     <span>モーターの先行</span><b id="sy-diff">—</b>
   </div>
 
-  <div class="card" style="padding:12px 14px;gap:6px">
+  <div class="card" data-pc="r" style="padding:12px 14px;gap:6px">
     <span style="font-size:14px;font-weight:700">基板の記録</span>
     <div class="bd-log" id="bd-log"><span class="muted">まだ記録はありません</span></div>
   </div>
 
-  <button class="btn btn-primary" id="btn-export" type="button">データを書き出す</button>
-  <label class="btn btn-ghost" for="file-mp3">
+  <button class="btn btn-primary" id="btn-export" data-pc="r" type="button">データを書き出す</button>
+  <label class="btn btn-ghost" data-pc="r" for="file-mp3">
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
     次の曲を選ぶ
   </label>

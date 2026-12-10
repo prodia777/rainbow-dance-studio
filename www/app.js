@@ -24,11 +24,13 @@
       var kids = Array.prototype.slice.call(sec.children), top = kids.shift();
       var cols = document.createElement('div'), L = document.createElement('div'), R = document.createElement('div');
       cols.className = 'pc-cols'; L.className = R.className = 'pc-col';
-      var right = false;
-      kids.forEach(function (el) { if (el.querySelector && el.querySelector('#tl')) right = true; (right ? R : L).appendChild(el); });
+      // 右の列：data-pc="r" の付いたもの（タイムライン・数字・記録・書き出し）。スマホの並び順とは別に決める
+      kids.forEach(function (el) { (el.getAttribute && el.getAttribute('data-pc') === 'r' ? R : L).appendChild(el); });
       cols.appendChild(L); cols.appendChild(R); sec.appendChild(cols);
     })();
   }
+  // 「iPhoneでは『ファイル』アプリ…」の説明は、iPhone・iPadの時だけ出す
+  (function () { var n = document.getElementById('note-ios'); if (n && !IS_IOS) n.hidden = true; })();
   // ================= 「?」マーク：初めて使う人向けの説明 =================
   (function () {
     var dev = IS_PC ? 'PC' : 'スマホ';
@@ -110,6 +112,7 @@
   function store(key, val) { try { if (val === undefined) { var s = localStorage.getItem(key); return s ? JSON.parse(s) : null; } localStorage.setItem(key, JSON.stringify(val)); } catch (e) { return null; } }
   function toast(msg) { var t = $('toast'); t.textContent = msg; t.hidden = false; clearTimeout(toast._t); toast._t = setTimeout(function () { t.hidden = true; }, 2600); }
   function fmt(t) { t = Math.max(0, t); var m = Math.floor(t / 60), s = t - m * 60; return m + ':' + (s < 10 ? '0' : '') + s.toFixed(1); }
+  function bpmText(t) { return t > 0 && isFinite(t) ? Math.round(t) + ' BPM' : 'テンポ不明'; }
   function fmtShort(t) { var m = Math.floor(t / 60), s = Math.floor(t - m * 60); return m + ':' + (s < 10 ? '0' : '') + s; }
   var NS = 'http://www.w3.org/2000/svg';
   function mk(tag, attrs, parent) { var n = document.createElementNS(NS, tag); for (var k in attrs) n.setAttribute(k, attrs[k]); if (parent) parent.appendChild(n); return n; }
@@ -297,17 +300,19 @@
       r = decorate(all.r);
     } catch (e) { $('an-err').textContent = 'この曲を解析できませんでした（' + ((e && e.message) || 'エラー') + '）。別の曲を選んでください。'; $('an-err').hidden = false; return; }
     if (cancelled) return;
-    setStep('beat', 1, Math.round(r.tempo) + ' BPM');
+    setStep('beat', 1, bpmText(r.tempo));
     setStep('motion', 1, '8の字' + r.eights.length + '回');
     song = { name: name, buf: buf, ch: channelDb(buf), secs: (performance.now() - t) / 1000 };
     res = r; playOff = 0; paused = false;
     res.key = name + '|' + r.cmd.length + '|' + r.sum;
     var rec = (store('rs.recent.v1') || []).filter(function (x) { return x.name !== name; });
-    rec.unshift({ name: name, dur: buf.duration, tempo: Math.round(r.tempo), sample: sampleFile || null });
+    rec.unshift({ name: name, dur: buf.duration, tempo: Math.round(r.tempo), flips: r.revCount, sample: sampleFile || null });
     store('rs.recent.v1', rec.slice(0, 5)); renderRecent();
     await new Promise(function (r2) { setTimeout(r2, 500); });
     if (cancelled) return;
     renderResult(); show('result'); gRender();
+    if (r.silent) toast('この曲には音が入っていないようです。振付はありません');
+    else if (r.cmd.length > Board.MAX_FRAMES) bdLog('この曲は10分より長いため、基板が動かせるのは最初の10分までです（基板が覚えられる長さの上限）', true);
     if (Board.state === 'on') ensureLoaded().catch(function (e) { bdLog(e.message, true); });
   }
 
@@ -553,7 +558,8 @@
       d.style.cssText = 'cursor:pointer;width:100%;text-align:left;font:inherit;color:inherit;min-height:56px';
       d.innerHTML = '<span style="display:flex;align-items:flex-end;gap:3px;flex:none" aria-hidden="true"><i style="width:4px;height:10px;border-radius:2px;background:var(--low);display:block"></i><i style="width:4px;height:18px;border-radius:2px;background:var(--mid);display:block"></i><i style="width:4px;height:24px;border-radius:2px;background:var(--high);display:block"></i></span><span style="min-width:0;flex:1;display:flex;flex-direction:column"><span class="nm"></span><span class="mt"></span></span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="flex:none;opacity:.6" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>';
       d.querySelector('.nm').textContent = r.name;
-      d.querySelector('.mt').textContent = fmtShort(r.dur) + ' · ' + r.tempo + ' BPM · 切替 ' + r.flips + '回';
+      // 以前は「切替 undefined回」と出ていた（回数を保存していなかった）。古い記録は回数を出さない
+      d.querySelector('.mt').textContent = fmtShort(r.dur) + ' · ' + bpmText(r.tempo) + (typeof r.flips === 'number' ? ' · 逆回転 ' + r.flips + '回' : '');
       d.addEventListener('click', function () {
         var sm = r.sample && SAMPLES.filter(function (x) { return x.file === r.sample; })[0];
         if (sm) { analyzeSample(sm); return; }
@@ -587,14 +593,15 @@
   // ================= 結果 =================
   // 振付に画面用の情報を足す
   function decorate(c) {
-    var sum = 0, u = new Uint8Array(c.cmd.buffer, c.cmd.byteOffset, c.cmd.length);
+    // 合計は基板が持つ分（最初の10分まで）で数える。基板の返事（OK・SAVED・SLOTS）と比べるため
+    var sum = 0, u = new Uint8Array(c.cmd.buffer, c.cmd.byteOffset, Math.min(c.cmd.length, Board.MAX_FRAMES));
     for (var i = 0; i < u.length; i++) sum += u[i];
     c.sum = sum;
     c.revCount = c.plan.ph.filter(function (p) { return p.weak; }).length + c.flips.length;
     return c;
   }
   function renderResult() {
-    $('rs-meta').textContent = song.name + ' · ' + fmtShort(song.buf.duration) + ' · ' + Math.round(res.tempo) + ' BPM';
+    $('rs-meta').textContent = song.name + ' · ' + fmtShort(song.buf.duration) + ' · ' + bpmText(res.tempo);
     $('tl-info').textContent = res.info ? res.info : res.slow ? 'とてもゆっくりな曲' : '電気を切る動きが中心';
     var st = $('stats'); st.innerHTML = '';
     [[res.eights.length + '回', '8の字'], [res.revCount + '回', '逆回転'], [res.ncut + '回', '電気を切る'], [song.secs.toFixed(1) + '秒', '解析時間']].forEach(function (x) {
@@ -822,7 +829,22 @@
     $('grp-save').disabled = true;
     try {
       await ensureLoaded();
-      var line = await Board.saveSlot(slot), p = line.split(' ');
+      // 基板の保存場所（約190KB）は、16曲ぶんより小さい（長い曲なら6〜7曲ほど）。
+      // 入りきらない時は、この基板に保存してある曲のうち一番長く使っていない曲を消してから、もう一度保存する
+      var line = null, p, b0 = g.boards[Board.devId] || {};
+      for (var tries = 0; tries < 6 && !line; tries++) {
+        try { line = await Board.saveSlot(slot); }
+        catch (e1) {
+          if (!/受け付け/.test(e1.message)) throw e1;
+          var have = b0.slots || {}, old = Object.keys(g.songs).filter(function (k) { var sl = g.songs[k].slot; return k !== res.key && sl !== slot && have[sl] !== undefined; })
+            .sort(function (x, y) { return g.songs[x].used - g.songs[y].used; })[0];
+          if (old === undefined) throw new Error('基板の保存場所がいっぱいで、この曲を保存できませんでした');
+          await Board.deleteSlot(g.songs[old].slot); delete have[g.songs[old].slot]; gSave(g);
+          bdLog('保存場所が足りないため、' + Board.boardNo + '号機から「' + (g.songs[old].name || '前の曲') + '」を消しました');
+        }
+      }
+      if (!line) throw new Error('基板の保存場所がいっぱいで、この曲を保存できませんでした');
+      p = line.split(' ');
       if (+p[3] !== res.sum) throw new Error('保存した振付の確認が合いません（' + line + '）');
       var b = g.boards[Board.devId]; b.slots = b.slots || {}; b.slots[slot] = res.sum; gSave(g);
       bdLog('今の曲を ' + Board.boardNo + '号機に保存しました（場所 ' + slot + '）');
