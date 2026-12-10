@@ -1,0 +1,31 @@
+# 基板プログラムが「コンパイルできるか」だけを確かめる（書き込みはしない）
+name: Compile firmware (check)
+on:
+  push:
+    paths: [ 'firmware/**', '.github/workflows/compile-firmware.yml' ]
+  workflow_dispatch:
+jobs:
+  compile:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # 製品版基板 RS-MB v1.1（ESP32-C3）用 v2.3
+          - { sketch: RS_Board_v23, fqbn: 'esp32:esp32:esp32c3:PartitionScheme=min_spiffs', core: '' }
+          - { sketch: RS_Board_v23, fqbn: 'esp32:esp32:esp32c3:PartitionScheme=min_spiffs', core: '@2.0.17' }
+          # 今の試作基板（ESP32）用 v2.1：比べるための基準
+          - { sketch: RS_Board_v21, fqbn: 'esp32:esp32:esp32:PartitionScheme=min_spiffs', core: '' }
+    name: ${{ matrix.sketch }} ${{ matrix.fqbn }} core${{ matrix.core }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: arduino/setup-arduino-cli@v2
+      - name: ESP32 の部品を入れる
+        run: |
+          arduino-cli config init
+          arduino-cli config add board_manager.additional_urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
+          arduino-cli core update-index
+          arduino-cli core install "esp32:esp32${{ matrix.core }}"
+          arduino-cli core list
+      - name: コンパイル
+        run: arduino-cli compile --fqbn "${{ matrix.fqbn }}" --warnings default "firmware/${{ matrix.sketch }}"
