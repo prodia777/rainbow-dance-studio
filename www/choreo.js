@@ -220,6 +220,13 @@
     var dbMax = -Infinity; for (i = 0; i < db.length; i++) if (db[i] > dbMax) dbMax = db[i];
     var start = 0, end = 0, seen = false;
     for (i = 0; i < t.length; i++) if (db[i] > dbMax - 35) { if (!seen) { start = t[i]; seen = true; } end = t[i]; }
+    // v0.8：曲の途中の無音（始まりと同じ基準で、1秒以上続く所）。ここは振付なし（電気オフ）にする。
+    var silences = [], s0 = -1;
+    for (i = 0; i <= t.length; i++) {
+      var quiet = i < t.length && t[i] > start && t[i] < end && db[i] <= dbMax - 35;
+      if (quiet && s0 < 0) s0 = t[i];
+      else if (!quiet && s0 >= 0) { var s1 = i < t.length ? t[i] : end; if (s1 - s0 >= 1.0) silences.push([s0, s1]); s0 = -1; }
+    }
     var diffs = []; for (i = 1; i < bt.length; i++) diffs.push(bt[i] - bt[i - 1]);
     var ibi = median(diffs);
     var step = 1;
@@ -281,7 +288,7 @@
     });
     eights.sort(function (p, q) { return p - q; });
     var flips = rises.map(function (r) { return r[1]; }).filter(function (x) { return eights.indexOf(x) < 0; }).sort(function (p, q) { return p - q; });
-    return { end: end, start: start, ibi: ibi, step: step, pts: pts, ph: ph, eights: eights, flips: flips, tempo: 60 / ibi, weak_th: weakTh };
+    return { end: end, start: start, silences: silences, ibi: ibi, step: step, pts: pts, ph: ph, eights: eights, flips: flips, tempo: 60 / ibi, weak_th: weakTh };
   }
 
   // 自己相関で一番強い周期を求める（0.25〜2.5秒）
@@ -411,6 +418,12 @@
     assist(Math.trunc(pl.start / F));
     pl.flips.forEach(function (tr) { assist(Math.trunc(tr / F) + 3); });
     ph.forEach(function (p, idx) { if (p.weak && idx > 0) assist(Math.trunc(p.a / F) + 4); });
+    // 曲の途中の無音：その間は電気を切り、音が戻る所で強めに入れ直す
+    (pl.silences || []).forEach(function (sl) {
+      var za = Math.trunc(sl[0] / F), zb = Math.min(N, Math.trunc(sl[1] / F));
+      for (var z = za; z < zb; z++) P[z] = 0;
+      assist(zb);
+    });
     var out = new Int32Array(N);
     for (i = 0; i < N; i++) {
       var pv = P[i] > 0 ? Math.max(P[i], FLOOR_ANY) : 0;
