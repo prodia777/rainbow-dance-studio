@@ -219,12 +219,23 @@
   function _plan(a, PH) {
     var t = a.t, db = a.db, oe = a.oe, bt = a.bt, dt = a.dt, dur = a.dur, lv = makeLv(a), i, k;
     var dbMax = -Infinity; for (i = 0; i < db.length; i++) if (db[i] > dbMax) dbMax = db[i];
-    var start = 0, end = 0, seen = false;
-    for (i = 0; i < t.length; i++) if (db[i] > dbMax - 35) { if (!seen) { start = t[i]; seen = true; } end = t[i]; }
-    // v0.8：曲の途中の無音（始まりと同じ基準で、1秒以上続く所）。ここは振付なし（電気オフ）にする。
+    // 振付の対象になる音：音のある所（1秒未満の切れ目はつなげる）が1秒以上続く所だけ。
+    // 「プツッ」のような短い雑音は振付の対象にしない（曲の頭・終わり・無音の途中にあっても無視する）。
+    var loud = new Uint8Array(t.length), mus = new Uint8Array(t.length), runs = [], ra = -1, rb = -1;
+    for (i = 0; i < t.length; i++) loud[i] = db[i] > dbMax - 35 ? 1 : 0;
+    for (i = 0; i < t.length; i++) if (loud[i]) {
+      // すき間は「無音」と同じ数え方（最初の静かなコマから）で、1秒未満ならつなげる
+      if (ra >= 0 && t[i] - t[rb + 1] < 1.0) rb = i; else { if (ra >= 0) runs.push([ra, rb]); ra = rb = i; }
+    }
+    if (ra >= 0) runs.push([ra, rb]);
+    var keep = runs.filter(function (r) { return t[r[1]] - t[r[0]] >= 1.0; });
+    if (!keep.length) keep = runs;   // 曲全体が短い時は、今まで通り音のある所全部
+    keep.forEach(function (r) { for (var q = r[0]; q <= r[1]; q++) mus[q] = 1; });
+    var start = keep.length ? t[keep[0][0]] : 0, end = keep.length ? t[keep[keep.length - 1][1]] : 0;
+    // v0.8：曲の途中の無音（1秒以上続く所）。振付の対象になる音の間のすき間。
     var silences = [], s0 = -1;
     for (i = 0; i <= t.length; i++) {
-      var quiet = i < t.length && t[i] > start && t[i] < end && db[i] <= dbMax - 35;
+      var quiet = i < t.length && t[i] > start && t[i] < end && !mus[i];
       if (quiet && s0 < 0) s0 = t[i];
       else if (!quiet && s0 >= 0) { var s1 = i < t.length ? t[i] : end; if (s1 - s0 >= 1.0) silences.push([s0, s1]); s0 = -1; }
     }
