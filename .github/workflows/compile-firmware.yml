@@ -12,8 +12,8 @@ jobs:
       matrix:
         include:
           # 製品版基板 RS-MB v1.1（ESP32-C3）用 v2.3
-          - { sketch: RS_Board_v23, fqbn: 'esp32:esp32:esp32c3:PartitionScheme=min_spiffs', core: '' }
-          - { sketch: RS_Board_v23, fqbn: 'esp32:esp32:esp32c3:PartitionScheme=min_spiffs', core: '@2.0.17' }
+          - { sketch: RS_Board_v23, fqbn: 'esp32:esp32:esp32c3:PartitionScheme=min_spiffs,CDCOnBoot=cdc', core: '' }
+          - { sketch: RS_Board_v23, fqbn: 'esp32:esp32:esp32c3:PartitionScheme=min_spiffs,CDCOnBoot=cdc', core: '@2.0.17' }
           # 今の試作基板（ESP32）用 v2.1：比べるための基準
           - { sketch: RS_Board_v21, fqbn: 'esp32:esp32:esp32:PartitionScheme=min_spiffs', core: '' }
     name: ${{ matrix.sketch }} ${{ matrix.fqbn }} core${{ matrix.core }}
