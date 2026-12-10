@@ -7,7 +7,7 @@
   var SR = 22050, HOP = 512, NFFT = 2048, NMELS = 128;
   var F = 0.02, CAP = 166, LOW = 13.0, REST = 0.12, Q_BASE = 18.0, L_BASE = 22.0;
   var KICK_START = 28.0, KICK_BEAT = 26.0, FLOOR_ANY = 13.0;
-  var VERSION = '0.7';
+  var VERSION = '0.8';
 
   function tick() { return new Promise(function (r) { setTimeout(r, 0); }); }
   function clip(v, a, b) { return Math.min(b, Math.max(a, v)); }
@@ -240,7 +240,9 @@
       }
       if (sc > best) { best = sc; ph0 = k; }
     }
-    var bds = [0.0]; for (i = ph0; i < pts.length; i += PH) if (pts[i] > 0.5) bds.push(pts[i]);
+    // v0.8：曲の頭に無音（や小さな雑音）がある曲は、音楽が始まる所（start）から動かし始める。
+    //       以前は0秒から場面を作っていたため、無音の間もスティックが回っていた。
+    var bds = [start]; for (i = ph0; i < pts.length; i += PH) if (pts[i] > start + 0.5) bds.push(pts[i]);
     bds.push(end);
     var inRange = []; for (i = 0; i < t.length; i++) if (t[i] > start && t[i] < end) inRange.push(oe[i]);
     var oem = median(inRange), ph = [];
@@ -406,7 +408,7 @@
       for (z = fc + 80; z < fc + 130; z++) setP(z, 35 + (L_BASE - 35) * (z - fc - 80) / 50);
     });
     function assist(i0) { for (var z = i0; z < Math.min(i0 + 20, N); z++) if (P[z] > 0) P[z] = Math.max(P[z], KICK_START); }
-    assist(0);
+    assist(Math.trunc(pl.start / F));
     pl.flips.forEach(function (tr) { assist(Math.trunc(tr / F) + 3); });
     ph.forEach(function (p, idx) { if (p.weak && idx > 0) assist(Math.trunc(p.a / F) + 4); });
     var out = new Int32Array(N);
