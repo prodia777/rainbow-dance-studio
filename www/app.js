@@ -722,6 +722,11 @@
 
   // ================= 再生とスタート =================
   var play = { on: false }, playOff = 0, wake = null, paused = false, starting = false;
+  // 曲の頭の無音（音楽が始まる0.3秒前まで）。1秒より短い無音や、メトロノームではとばさない。
+  function headSilence() {
+    var st = res && !res.metro && res.plan ? res.plan.start : 0;
+    return st > 1.0 ? Math.floor((st - 0.3) * FPS) / FPS : 0;
+  }
   // 音の時計（ctx.currentTime）は飛び飛びに進むので、何度か読んで一番ずれの小さい対応を使う
   function ctxMapping(ac) {
     return new Promise(function (ok) {
@@ -739,6 +744,10 @@
       var ac = getCtx(), useBoard = Board.state === 'on';
       try { await ac.resume(); } catch (e) { }
       if (playOff >= song.buf.duration - 0.05) playOff = 0;
+      // 曲の頭に無音がある時は、無音をとばして音楽の始まる少し前（0.3秒前）から再生する。
+      // 音と振付は同じ位置から始めるので、ずれは出ない。動かない時間がなくなり、故障と間違えられない。
+      var skip = headSilence();
+      if (playOff <= 0 && skip > 0) { playOff = skip; toast('曲の頭の無音 ' + skip.toFixed(1) + '秒をとばして始めます'); }
       if (useBoard) {
         $('sy-sig').textContent = '準備中';
         await ensureLoaded();
