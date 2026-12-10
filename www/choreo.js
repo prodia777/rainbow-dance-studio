@@ -347,7 +347,7 @@
   // ---------- 動きデータ ----------
   function build(a, pl) {
     var dur = a.dur, end = pl.end, ph = pl.ph, pts = pl.pts, slow = !!pl.slow;
-    var N = Math.trunc(dur / F) + 1 + (slow ? 200 : 0), base = new Float64Array(N), sgn = new Float64Array(N).fill(1);
+    var N = Math.trunc(dur / F) + 1 + (slow ? 200 : 50), base = new Float64Array(N), sgn = new Float64Array(N).fill(1);
     var cutOk = new Uint8Array(N), fine = new Uint8Array(N), s = 1, i, k, q;
     var loMin = Infinity, hiMax = -Infinity;
     ph.forEach(function (p) { if (p.lv < loMin) loMin = p.lv; if (p.lv > hiMax) hiMax = p.lv; });
@@ -418,10 +418,24 @@
     assist(Math.trunc(pl.start / F));
     pl.flips.forEach(function (tr) { assist(Math.trunc(tr / F) + 3); });
     ph.forEach(function (p, idx) { if (p.weak && idx > 0) assist(Math.trunc(p.a / F) + 4); });
-    // 曲の途中の無音：その間は電気を切り、音が戻る所で強めに入れ直す
+    // 曲の途中の無音：前後の流れを切らないように扱う（曲の頭の無音は、振付なしのまま）
+    //  ・短い無音（3秒以下、曲の中の「間」やブレイク）：直前の速さから1.5秒かけて13%まで落とし、
+    //    同じ向きのまま静かに回し続ける。音が戻る所で強めに入れ直し、同じ流れで続ける。
+    //  ・長い無音（3秒より長い、曲の区切り）：2秒かけて13%まで落としてから電気を切り、惰性で止まる。
+    //    音が戻る所で強めに入れ直し、新しい場面として向きを変えて始める。
     (pl.silences || []).forEach(function (sl) {
-      var za = Math.trunc(sl[0] / F), zb = Math.min(N, Math.trunc(sl[1] / F));
-      for (var z = za; z < zb; z++) P[z] = 0;
+      var za = Math.trunc(sl[0] / F), zb = Math.min(N, Math.trunc(sl[1] / F)), z;
+      if (zb <= za) return;
+      var longGap = sl[1] - sl[0] > 3.0, W = Math.trunc((longGap ? 2.0 : 1.5) / F);
+      var v0 = LOW, d0 = za > 0 ? sgn[za - 1] : 1;
+      for (z = za - 1; z >= Math.max(0, za - 25); z--) if (P[z] > 0) { v0 = Math.max(LOW, P[z]); break; }
+      for (z = za; z < zb; z++) {
+        var k = z - za;
+        if (k < W) P[z] = LOW + (v0 - LOW) * (1 + Math.cos(Math.PI * k / W)) / 2;
+        else P[z] = longGap ? 0 : LOW;
+        sgn[z] = d0;
+      }
+      if (longGap && zb < N && sgn[zb] === d0) for (z = zb; z < N; z++) sgn[z] = -sgn[z];
       assist(zb);
     });
     var out = new Int32Array(N);
@@ -438,7 +452,16 @@
       }
       for (i = e; i < Math.min(e + 100, N); i++) out[i] = sl * lo;
       for (i = e + 100; i < N; i++) out[i] = 0;
-    } else for (i = e; i < N; i++) out[i] = 0;
+    } else {
+      // 速い曲の終わり：最後の1.5秒で13%まで落とし、音が消えた後も1秒だけ静かに回してから電気を切る（惰性で止まる）
+      var W2 = Math.trunc(1.5 / F), sl2 = Math.sign(out[e - 1]) || Math.sign(out[e - 2]) || 1, lo2 = Math.trunc(FLOOR_ANY * CAP / 100 + 0.5);
+      for (i = Math.max(e - W2, 0); i < e; i++) {
+        var r2 = (e - i) / W2;
+        if (out[i] !== 0) out[i] = Math.trunc(Math.sign(out[i]) * Math.max(lo2, lo2 + (Math.abs(out[i]) - lo2) * r2));
+      }
+      for (i = e; i < Math.min(e + 50, N); i++) out[i] = sl2 * lo2;
+      for (i = e + 50; i < N; i++) out[i] = 0;
+    }
     var fl = [];
     for (i = 0; i + 1 < N; i++) if (out[i] * out[i + 1] < 0) fl.push(i);
     fl.forEach(function (z) { out[z] = 0; });
