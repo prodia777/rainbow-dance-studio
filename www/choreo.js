@@ -7,7 +7,7 @@
   var SR = 22050, HOP = 512, NFFT = 2048, NMELS = 128;
   var F = 0.02, CAP = 166, LOW = 13.0, REST = 0.12, Q_BASE = 18.0, L_BASE = 22.0;
   var KICK_START = 28.0, KICK_BEAT = 26.0, FLOOR_ANY = 13.0;
-  var VERSION = '0.7';
+  var VERSION = '0.8';
 
   function tick() { return new Promise(function (r) { setTimeout(r, 0); }); }
   function clip(v, a, b) { return Math.min(b, Math.max(a, v)); }
@@ -220,6 +220,13 @@
     var dbMax = -Infinity; for (i = 0; i < db.length; i++) if (db[i] > dbMax) dbMax = db[i];
     var start = 0, end = 0, seen = false;
     for (i = 0; i < t.length; i++) if (db[i] > dbMax - 35) { if (!seen) { start = t[i]; seen = true; } end = t[i]; }
+    // v0.8：曲の途中の無音（始まりと同じ基準で、1秒以上続く所）。ここは振付なし（電気オフ）にする。
+    var silences = [], s0 = -1;
+    for (i = 0; i <= t.length; i++) {
+      var quiet = i < t.length && t[i] > start && t[i] < end && db[i] <= dbMax - 35;
+      if (quiet && s0 < 0) s0 = t[i];
+      else if (!quiet && s0 >= 0) { var s1 = i < t.length ? t[i] : end; if (s1 - s0 >= 1.0) silences.push([s0, s1]); s0 = -1; }
+    }
     var diffs = []; for (i = 1; i < bt.length; i++) diffs.push(bt[i] - bt[i - 1]);
     var ibi = median(diffs);
     var step = 1;
@@ -240,7 +247,9 @@
       }
       if (sc > best) { best = sc; ph0 = k; }
     }
-    var bds = [0.0]; for (i = ph0; i < pts.length; i += PH) if (pts[i] > 0.5) bds.push(pts[i]);
+    // v0.8：曲の頭に無音（や小さな雑音）がある曲は、音楽が始まる所（start）から動かし始める。
+    //       以前は0秒から場面を作っていたため、無音の間もスティックが回っていた。
+    var bds = [start]; for (i = ph0; i < pts.length; i += PH) if (pts[i] > start + 0.5) bds.push(pts[i]);
     bds.push(end);
     var inRange = []; for (i = 0; i < t.length; i++) if (t[i] > start && t[i] < end) inRange.push(oe[i]);
     var oem = median(inRange), ph = [];
@@ -279,7 +288,7 @@
     });
     eights.sort(function (p, q) { return p - q; });
     var flips = rises.map(function (r) { return r[1]; }).filter(function (x) { return eights.indexOf(x) < 0; }).sort(function (p, q) { return p - q; });
-    return { end: end, start: start, ibi: ibi, step: step, pts: pts, ph: ph, eights: eights, flips: flips, tempo: 60 / ibi, weak_th: weakTh };
+    return { end: end, start: start, silences: silences, ibi: ibi, step: step, pts: pts, ph: ph, eights: eights, flips: flips, tempo: 60 / ibi, weak_th: weakTh };
   }
 
   // 自己相関で一番強い周期を求める（0.25〜2.5秒）
@@ -338,7 +347,7 @@
   // ---------- 動きデータ ----------
   function build(a, pl) {
     var dur = a.dur, end = pl.end, ph = pl.ph, pts = pl.pts, slow = !!pl.slow;
-    var N = Math.trunc(dur / F) + 1 + (slow ? 200 : 0), base = new Float64Array(N), sgn = new Float64Array(N).fill(1);
+    var N = Math.trunc(dur / F) + 1 + (slow ? 200 : 50), base = new Float64Array(N), sgn = new Float64Array(N).fill(1);
     var cutOk = new Uint8Array(N), fine = new Uint8Array(N), s = 1, i, k, q;
     var loMin = Infinity, hiMax = -Infinity;
     ph.forEach(function (p) { if (p.lv < loMin) loMin = p.lv; if (p.lv > hiMax) hiMax = p.lv; });
@@ -406,9 +415,29 @@
       for (z = fc + 80; z < fc + 130; z++) setP(z, 35 + (L_BASE - 35) * (z - fc - 80) / 50);
     });
     function assist(i0) { for (var z = i0; z < Math.min(i0 + 20, N); z++) if (P[z] > 0) P[z] = Math.max(P[z], KICK_START); }
-    assist(0);
+    assist(Math.trunc(pl.start / F));
     pl.flips.forEach(function (tr) { assist(Math.trunc(tr / F) + 3); });
     ph.forEach(function (p, idx) { if (p.weak && idx > 0) assist(Math.trunc(p.a / F) + 4); });
+    // 曲の途中の無音：前後の流れを切らないように扱う（曲の頭の無音は、振付なしのまま）
+    //  ・短い無音（3秒以下、曲の中の「間」やブレイク）：直前の速さから1.5秒かけて13%まで落とし、
+    //    同じ向きのまま静かに回し続ける。音が戻る所で強めに入れ直し、同じ流れで続ける。
+    //  ・長い無音（3秒より長い、曲の区切り）：2秒かけて13%まで落としてから電気を切り、惰性で止まる。
+    //    音が戻る所で強めに入れ直し、新しい場面として向きを変えて始める。
+    (pl.silences || []).forEach(function (sl) {
+      var za = Math.trunc(sl[0] / F), zb = Math.min(N, Math.trunc(sl[1] / F)), z;
+      if (zb <= za) return;
+      var longGap = sl[1] - sl[0] > 3.0, W = Math.trunc((longGap ? 2.0 : 1.5) / F);
+      var v0 = LOW, d0 = za > 0 ? sgn[za - 1] : 1;
+      for (z = za - 1; z >= Math.max(0, za - 25); z--) if (P[z] > 0) { v0 = Math.max(LOW, P[z]); break; }
+      for (z = za; z < zb; z++) {
+        var k = z - za;
+        if (k < W) P[z] = LOW + (v0 - LOW) * (1 + Math.cos(Math.PI * k / W)) / 2;
+        else P[z] = longGap ? 0 : LOW;
+        sgn[z] = d0;
+      }
+      if (longGap && zb < N && sgn[zb] === d0) for (z = zb; z < N; z++) sgn[z] = -sgn[z];
+      assist(zb);
+    });
     var out = new Int32Array(N);
     for (i = 0; i < N; i++) {
       var pv = P[i] > 0 ? Math.max(P[i], FLOOR_ANY) : 0;
@@ -423,7 +452,16 @@
       }
       for (i = e; i < Math.min(e + 100, N); i++) out[i] = sl * lo;
       for (i = e + 100; i < N; i++) out[i] = 0;
-    } else for (i = e; i < N; i++) out[i] = 0;
+    } else {
+      // 速い曲の終わり：最後の1.5秒で13%まで落とし、音が消えた後も1秒だけ静かに回してから電気を切る（惰性で止まる）
+      var W2 = Math.trunc(1.5 / F), sl2 = Math.sign(out[e - 1]) || Math.sign(out[e - 2]) || 1, lo2 = Math.trunc(FLOOR_ANY * CAP / 100 + 0.5);
+      for (i = Math.max(e - W2, 0); i < e; i++) {
+        var r2 = (e - i) / W2;
+        if (out[i] !== 0) out[i] = Math.trunc(Math.sign(out[i]) * Math.max(lo2, lo2 + (Math.abs(out[i]) - lo2) * r2));
+      }
+      for (i = e; i < Math.min(e + 50, N); i++) out[i] = sl2 * lo2;
+      for (i = e + 50; i < N; i++) out[i] = 0;
+    }
     var fl = [];
     for (i = 0; i + 1 < N; i++) if (out[i] * out[i + 1] < 0) fl.push(i);
     fl.forEach(function (z) { out[z] = 0; });
@@ -499,8 +537,11 @@
     for (var k = 0; k < parts.length; k++) {
       var s0 = parts[k][0], s1 = parts[k][1], off = s0 / SR;
       var a = await analyze(y.subarray(s0, s1), function (kk, p) { step(kk, (k + (kk === 'beat' ? 1 : p)) / parts.length); });
-      var r = choreograph(a), o = Math.round(off / F), len = Math.trunc((s1 - s0) / SR / F);
-      for (var i = 0; i < Math.min(len, r.cmd.length) && o + i < N; i++) cmd[o + i] = r.cmd[i];
+      var r = choreograph(a), o = Math.round(off / F);
+      // v0.8：曲の終わりの余韻（音が消えた後の静かな回転）は、次の曲が始まるまでの無音の中に入れてよい
+      var lim = k + 1 < parts.length ? Math.round(parts[k + 1][0] / SR / F) : N;
+      for (var i = 0; i < r.cmd.length && o + i < lim; i++) cmd[o + i] = r.cmd[i];
+      if (k === 0) all.start = r.plan.start + off;
       all.ncut += r.ncut; all.tempos.push(r.tempo);
       r.eights.forEach(function (x) { all.eights.push(x + off); });
       r.flips.forEach(function (x) { all.flips.push(x + off); });
@@ -512,7 +553,7 @@
     return {
       a: { dur: y.length / SR },
       r: { cmd: cmd, ncut: all.ncut, eights: all.eights, flips: all.flips, scenes: all.scenes, tempo: tempo, slow: false,
-           plan: { ph: all.ph }, medley: parts.length,
+           plan: { ph: all.ph, start: all.start || 0 }, medley: parts.length,
            info: 'メドレー ' + parts.length + '曲（曲ごとに振付）：' + all.tempos.map(function (t) { return Math.round(t); }).join('・') + ' BPM' }
     };
   }
