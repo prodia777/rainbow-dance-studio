@@ -23,6 +23,7 @@
     available: function () { return this.canBle() || this.canUsb(); },
     lastMode: function () { try { return localStorage.getItem(KEY_MODE) || ''; } catch (e) { return ''; } },
     linkName: function () { return this.mode === 'usb' ? 'USB' : 'Bluetooth'; },
+    MAX_FRAMES: 30000,     // 基板プログラム v2.x の data[MAX_FRAMES]（10分）
     deviceId: null, version: '', reason: '', loadedKey: null, clockOffset: null, rtt: null, mtu: 23,
     onState: function () { }, onLine: function () { }, onLog: function () { },
     _lines: [], _inited: false, _listeners: [],
@@ -177,6 +178,9 @@
     // 振付を送る。key が同じなら送り直さない
     load: async function (cmd, key, onProg) {
       if (key && key === this.loadedKey) return false;
+      // 基板が覚えられるのは 30000コマ（10分）まで。それより長い曲は、最初の10分だけ送る
+      //（以前は長い曲を送ると基板が受け取りを断り、「振付を基板へ送れませんでした」とだけ出ていた）
+      if (cmd.length > B.MAX_FRAMES) { this._log('この曲は10分より長いので、基板には最初の10分だけ送ります（10分でモーターが止まります）', true); cmd = cmd.subarray(0, B.MAX_FRAMES); }
       var n = cmd.length, u8 = new Uint8Array(cmd.buffer, cmd.byteOffset, n), sum = 0, i;
       for (i = 0; i < n; i++) sum += u8[i];
       for (var attempt = 0; attempt < 3; attempt++) {

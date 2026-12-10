@@ -7,6 +7,7 @@
   var SR = 22050, HOP = 512, NFFT = 2048, NMELS = 128;
   var F = 0.02, CAP = 166, LOW = 13.0, REST = 0.12, Q_BASE = 18.0, L_BASE = 22.0;
   var KICK_START = 28.0, KICK_BEAT = 26.0, FLOOR_ANY = 13.0;
+  var SILENT_DB = -60.0;   // 曲全体でこれより小さい音しかない時は「音が入っていない」とみなす
   var VERSION = '0.8';
 
   function tick() { return new Promise(function (r) { setTimeout(r, 0); }); }
@@ -218,12 +219,23 @@
   function _plan(a, PH) {
     var t = a.t, db = a.db, oe = a.oe, bt = a.bt, dt = a.dt, dur = a.dur, lv = makeLv(a), i, k;
     var dbMax = -Infinity; for (i = 0; i < db.length; i++) if (db[i] > dbMax) dbMax = db[i];
-    var start = 0, end = 0, seen = false;
-    for (i = 0; i < t.length; i++) if (db[i] > dbMax - 35) { if (!seen) { start = t[i]; seen = true; } end = t[i]; }
-    // v0.8：曲の途中の無音（始まりと同じ基準で、1秒以上続く所）。ここは振付なし（電気オフ）にする。
+    // 振付の対象になる音：音のある所（1秒未満の切れ目はつなげる）が1秒以上続く所だけ。
+    // 「プツッ」のような短い雑音は振付の対象にしない（曲の頭・終わり・無音の途中にあっても無視する）。
+    var loud = new Uint8Array(t.length), mus = new Uint8Array(t.length), runs = [], ra = -1, rb = -1;
+    for (i = 0; i < t.length; i++) loud[i] = db[i] > dbMax - 35 ? 1 : 0;
+    for (i = 0; i < t.length; i++) if (loud[i]) {
+      // すき間は「無音」と同じ数え方（最初の静かなコマから）で、1秒未満ならつなげる
+      if (ra >= 0 && t[i] - t[rb + 1] < 1.0) rb = i; else { if (ra >= 0) runs.push([ra, rb]); ra = rb = i; }
+    }
+    if (ra >= 0) runs.push([ra, rb]);
+    var keep = runs.filter(function (r) { return t[r[1]] - t[r[0]] >= 1.0; });
+    if (!keep.length) keep = runs;   // 曲全体が短い時は、今まで通り音のある所全部
+    keep.forEach(function (r) { for (var q = r[0]; q <= r[1]; q++) mus[q] = 1; });
+    var start = keep.length ? t[keep[0][0]] : 0, end = keep.length ? t[keep[keep.length - 1][1]] : 0;
+    // v0.8：曲の途中の無音（1秒以上続く所）。振付の対象になる音の間のすき間。
     var silences = [], s0 = -1;
     for (i = 0; i <= t.length; i++) {
-      var quiet = i < t.length && t[i] > start && t[i] < end && db[i] <= dbMax - 35;
+      var quiet = i < t.length && t[i] > start && t[i] < end && !mus[i];
       if (quiet && s0 < 0) s0 = t[i];
       else if (!quiet && s0 >= 0) { var s1 = i < t.length ? t[i] : end; if (s1 - s0 >= 1.0) silences.push([s0, s1]); s0 = -1; }
     }
@@ -288,7 +300,8 @@
     });
     eights.sort(function (p, q) { return p - q; });
     var flips = rises.map(function (r) { return r[1]; }).filter(function (x) { return eights.indexOf(x) < 0; }).sort(function (p, q) { return p - q; });
-    return { end: end, start: start, silences: silences, ibi: ibi, step: step, pts: pts, ph: ph, eights: eights, flips: flips, tempo: 60 / ibi, weak_th: weakTh };
+    // 拍が見つからない曲（持続音だけ等）はテンポ不明（0）にする。以前は「Infinity BPM」と表示されていた
+    return { end: end, start: start, silences: silences, ibi: ibi, step: step, pts: pts, ph: ph, eights: eights, flips: flips, tempo: ibi > 0 ? 60 / ibi : 0, weak_th: weakTh };
   }
 
   // 自己相関で一番強い周期を求める（0.25〜2.5秒）
@@ -427,11 +440,13 @@
       var za = Math.trunc(sl[0] / F), zb = Math.min(N, Math.trunc(sl[1] / F)), z;
       if (zb <= za) return;
       var longGap = sl[1] - sl[0] > 3.0, W = Math.trunc((longGap ? 2.0 : 1.5) / F);
-      var v0 = LOW, d0 = za > 0 ? sgn[za - 1] : 1;
+      var v0 = 0, d0 = za > 0 ? sgn[za - 1] : 1;
       for (z = za - 1; z >= Math.max(0, za - 25); z--) if (P[z] > 0) { v0 = Math.max(LOW, P[z]); break; }
       for (z = za; z < zb; z++) {
         var k = z - za;
-        if (k < W) P[z] = LOW + (v0 - LOW) * (1 + Math.cos(Math.PI * k / W)) / 2;
+        // 無音の直前に動いていなかった時は、無音の中で回し始めない（音がないのに動き出すのを防ぐ）
+        if (!v0) P[z] = 0;
+        else if (k < W) P[z] = LOW + (v0 - LOW) * (1 + Math.cos(Math.PI * k / W)) / 2;
         else P[z] = longGap ? 0 : LOW;
         sgn[z] = d0;
       }
@@ -482,6 +497,12 @@
 
   // 解析結果から振付を作る
   function choreograph(a) {
+    // 音が入っていない（ほぼ無音の）ファイルは、振付を作らない。以前は無音のファイルでも最後まで回っていた
+    var dbMax = -Infinity; for (var q = 0; q < a.db.length; q++) if (a.db[q] > dbMax) dbMax = a.db[q];
+    if (!(dbMax > SILENT_DB)) {
+      return { cmd: new Int8Array(Math.trunc(a.dur / F) + 1), ncut: 0, eights: [], flips: [], scenes: [], tempo: 0, slow: false, silent: true,
+               plan: { ph: [], start: 0, silences: [] }, info: '音が入っていないため、振付はありません' };
+    }
     var pl = plan(a), b = build(a, pl);
     return { cmd: b.cmd, ncut: b.ncut, eights: pl.eights, flips: pl.flips, scenes: scenes(pl), tempo: pl.tempo, slow: !!pl.slow, plan: pl };
   }
@@ -549,7 +570,7 @@
       r.plan.ph.forEach(function (p) { all.ph.push({ a: p.a + off, b: p.b + off, weak: p.weak, big: p.big }); });
     }
     all.flips.sort(function (p, q) { return p - q; });
-    var tempo = mean(all.tempos);
+    var tempo = mean(all.tempos.filter(function (t) { return t > 0; }));
     return {
       a: { dur: y.length / SR },
       r: { cmd: cmd, ncut: all.ncut, eights: all.eights, flips: all.flips, scenes: all.scenes, tempo: tempo, slow: false,
